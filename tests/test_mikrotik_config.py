@@ -148,3 +148,36 @@ routers:
     )
     with pytest.raises(ValueError, match="targets"):
         load_routers_from_path(dst)
+
+
+def test_ping_args_do_routers_yaml(tmp_path):
+    from mikrotik.config import load_routers_from_path
+    f = tmp_path / "routers.yaml"
+    f.write_text(
+        "routers:\n"
+        "  - unit: matriz\n    host: 192.168.41.2\n    username: u\n    password: p\n"
+        "    branch: v7\n    zabbix_host: Mikrotik-Matriz\n"
+        "    links:\n"
+        "      - name: globoinfo\n        routing_table: to_globoinfo\n        targets: [\"1.1.1.1\"]\n"
+        "        ping_args: {interface: pppoe-globoinfo}\n"
+        "      - name: filial\n        routing_table: to_x\n        targets: [\"1.1.1.1\"]\n",
+        encoding="utf-8",
+    )
+    links = load_routers_from_path(f)[0].links
+    assert links[0].ping_args == (("interface", "pppoe-globoinfo"),)
+    assert links[1].ping_args == ()
+
+
+def test_ping_args_recusa_parametro_desconhecido(tmp_path):
+    import pytest
+    from mikrotik.config import load_routers_from_path
+    f = tmp_path / "routers.yaml"
+    f.write_text(
+        "routers:\n"
+        "  - unit: matriz\n    host: h\n    username: u\n    password: p\n    branch: v7\n    zabbix_host: z\n"
+        "    links:\n      - name: a\n        routing_table: t\n        targets: [\"1.1.1.1\"]\n"
+        "        ping_args: {routing-table: t}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError):
+        load_routers_from_path(f)

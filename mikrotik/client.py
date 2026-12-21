@@ -113,6 +113,16 @@ class MikrotikClient(ConexaoDoCiclo):
             timeout=self._timeout_s,
         )
 
+    def _args_rota(self, link: LinkConfig) -> dict[str, str]:
+        """Parametros que forcam /ping e /tool/traceroute a sair pelo link.
+
+        `ping_args` do routers.yaml (RouterOS 7.24+, sem `routing-table`) ou,
+        sem ele, `routing-table=<tabela>` (RouterOS 6).
+        """
+        if link.ping_args:
+            return dict(link.ping_args)
+        return {self._router.routing_param(): link.routing_table}
+
     def resolve_gateway(self, link: LinkConfig) -> str | None:
         """Resolve o IP do gateway ATUAL do link, consultando a rota real em
         vez de confiar num IP fixo no routers.yaml.
@@ -145,11 +155,18 @@ class MikrotikClient(ConexaoDoCiclo):
             # sintaxe exata de filtro de campo da API (`?campo=valor` deu
             # "unknown parameter" em teste real contra RouterOS 6.49.10;
             # tabela de rotas e pequena, custo de trazer tudo e desprezivel.
+            # v6 grava a tabela em `routing-mark`; v7 em `routing-table`.
+            # Na v7 a tabela pode ter rota de reserva (distancia maior):
+            # prefere a ativa e, entre elas, a de menor distancia.
             routes = [
                 r for r in api("/ip/route/print")
-                if r.get("routing-mark") == link.routing_table
+                if link.routing_table in (r.get("routing-mark"), r.get("routing-table"))
                 and r.get("dst-address") == "0.0.0.0/0"
             ]
+            routes.sort(key=lambda r: (
+                r.get("active") not in (True, "true"),
+                _to_float(r.get("distance")) or 0.0,
+            ))
             if not routes:
                 log.warning(
                     "mikrotik_gateway_no_route",
@@ -206,7 +223,6 @@ class MikrotikClient(ConexaoDoCiclo):
         A API do RouterOS nao devolve um sumario pronto (isso so o REST v7
         faz) -- agrega-se aqui a partir das sentencas de reply individuais.
         """
-        routing_param = self._router.routing_param()
         try:
             api = self._abrir()
         except (LibRouterosError, OSError) as exc:
@@ -234,7 +250,7 @@ class MikrotikClient(ConexaoDoCiclo):
                     "/ping",
                     address=target,
                     count=str(self._ping_count),
-                    **{routing_param: link.routing_table},
+                    **self._args_rota(link),
                 )
             )
         except LibRouterosError as exc:
@@ -297,7 +313,6 @@ class MikrotikClient(ConexaoDoCiclo):
         ULTIMA secao (rodada mais recente/completa) como fonte da tabela
         de hops. Confirmado contra a Filial real em 2026-09-04.
         """
-        routing_param = self._router.routing_param()
         try:
             api = self._abrir()
         except (LibRouterosError, OSError) as exc:
@@ -313,7 +328,7 @@ class MikrotikClient(ConexaoDoCiclo):
                     "/tool/traceroute",
                     address=target,
                     count=str(count),
-                    **{routing_param: link.routing_table},
+                    **self._args_rota(link),
                 )
             )
         except LibRouterosError as exc:

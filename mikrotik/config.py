@@ -36,6 +36,13 @@ class LinkConfig:
     name: str  # ex.: "brphonia", "globoinfo", "starlink"
     routing_table: str  # nome da tabela/mark no Mikrotik, ex.: "to_brphonia"
     targets: list[str]  # ancoras publicas + gateway do ISP (secao 3.1 da proposta)
+    # RouterOS 7.24+ (Matriz, 21/12/2026): /ping e /tool/traceroute nao aceitam
+    # mais `routing-table` ("unknown parameter"). Para links nessa versao, o
+    # routers.yaml informa como forcar a saida pelo link: `interface` (PPPoE,
+    # ponto a ponto) ou `src-address` (IP do link, link ethernet com gateway).
+    # Vazio = comportamento antigo (`routing-table=<routing_table>`), que segue
+    # valido na v6.
+    ping_args: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -107,9 +114,26 @@ def _load_links(raw_links: list, unit: str) -> list[LinkConfig]:
                 name=name,
                 routing_table=item["routing_table"],
                 targets=list(item["targets"]),
+                ping_args=_load_ping_args(item.get("ping_args"), unit, name),
             )
         )
     return links
+
+
+_PING_ARGS_PERMITIDOS = ("interface", "src-address", "vrf")
+
+
+def _load_ping_args(raw, unit: str, link: str) -> tuple[tuple[str, str], ...]:
+    if raw in (None, {}):
+        return ()
+    if not isinstance(raw, dict):
+        raise ValueError(f"router {unit!r} link {link!r}: 'ping_args' deve ser mapping")
+    invalidos = [k for k in raw if k not in _PING_ARGS_PERMITIDOS]
+    if invalidos:
+        raise ValueError(
+            f"router {unit!r} link {link!r}: ping_args aceita so {_PING_ARGS_PERMITIDOS}; got {invalidos}"
+        )
+    return tuple(sorted((str(k), str(v)) for k, v in raw.items()))
 
 
 def load_routers_from_path(path: Path) -> list[RouterConfig]:

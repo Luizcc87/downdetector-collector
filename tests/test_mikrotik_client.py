@@ -294,3 +294,45 @@ class TestTracerouteLink:
                 "1.1.1.1",
             )
         assert hops == []
+
+
+class TestRouterOS724:
+    """RouterOS 7.24 (Matriz, 21/12/2026): sem `routing-table` no /ping."""
+
+    def test_ping_args_substituem_routing_table(self):
+        api = MagicMock(return_value=iter([{"time": "1ms"}]))
+        api.close = MagicMock()
+        link = LinkConfig(name="globoinfo", routing_table="to_globoinfo", targets=["1.1.1.1"],
+                          ping_args=(("interface", "pppoe-globoinfo"),))
+        client = MikrotikClient(_router(branch="v7"), ping_count=1)
+        with patch.object(MikrotikClient, "_connect", return_value=api):
+            client.ping_link(link, "1.1.1.1")
+        _, kwargs = api.call_args
+        assert kwargs["interface"] == "pppoe-globoinfo"
+        assert "routing-table" not in kwargs
+
+    def test_traceroute_usa_ping_args(self):
+        api = MagicMock(return_value=iter([]))
+        api.close = MagicMock()
+        link = LinkConfig(name="brphonia", routing_table="to_brphonia", targets=["1.1.1.1"],
+                          ping_args=(("src-address", "143.137.238.246"),))
+        client = MikrotikClient(_router(branch="v7"))
+        with patch.object(MikrotikClient, "_connect", return_value=api):
+            client.traceroute_link(link, "1.1.1.1")
+        _, kwargs = api.call_args
+        assert kwargs["src-address"] == "143.137.238.246"
+        assert "routing-table" not in kwargs
+
+    def test_gateway_v7_le_routing_table_e_prefere_rota_ativa(self):
+        api = _dispatch_api({
+            "/ip/route/print": [
+                {"dst-address": "0.0.0.0/0", "gateway": "pppoe-globoinfo", "routing-table": "to_brphonia",
+                 "distance": 2, "active": None},
+                {"dst-address": "0.0.0.0/0", "gateway": "143.137.238.245", "routing-table": "to_brphonia",
+                 "distance": 1, "active": True},
+            ],
+        })
+        client = MikrotikClient(_router(branch="v7"))
+        with patch.object(MikrotikClient, "_connect", return_value=api):
+            result = client.resolve_gateway(LinkConfig(name="brphonia", routing_table="to_brphonia", targets=["1.1.1.1"]))
+        assert result == "143.137.238.245"
