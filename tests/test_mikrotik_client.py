@@ -72,6 +72,24 @@ class TestPingLink:
         assert result.packet_loss_pct == 40.0
         assert result.ok is True
 
+    def test_erro_da_propria_rb_nao_conta_como_resposta(self):
+        # Resposta real da RB do Frigorifico (27/12/2026, link morto): o "host unreachable"
+        # vem da propria RB, com `time`, mas received continua 0.
+        replies = [
+            {"seq": 0, "host": "138.94.76.236", "status": "timeout", "sent": 1, "received": 0},
+            {"seq": 1, "host": "138.94.76.237", "size": 84, "ttl": 64, "time": "551ms989us",
+             "status": "host unreachable", "sent": 2, "received": 0},
+            {"seq": 2, "host": "138.94.76.236", "status": "timeout", "sent": 3, "received": 0},
+        ]
+        client = MikrotikClient(_router(), ping_count=3)
+        with patch.object(MikrotikClient, "_connect", return_value=self._fake_api(replies)):
+            result = client.ping_link(_link(), "138.94.76.236")
+
+        assert result.ok is False
+        assert result.received == 0
+        assert result.packet_loss_pct == 100.0
+        assert result.avg_rtt_ms is None
+
     def test_total_loss_marks_not_ok(self):
         router = _router(branch="v7")
         api = self._fake_api([])

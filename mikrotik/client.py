@@ -278,6 +278,10 @@ class MikrotikClient(ConexaoDoCiclo):
 
         rtts: list[float] = []
         for reply in replies:
+            # Resposta boa nao tem `status`. "host unreachable" e afins vem com `time`,
+            # mas quem respondeu foi um roteador no caminho (ou a propria RB), nao o alvo.
+            if reply.get("status"):
+                continue
             time_field = reply.get("time")
             if not time_field:
                 continue
