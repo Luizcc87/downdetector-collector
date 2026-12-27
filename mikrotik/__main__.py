@@ -47,6 +47,9 @@ _last_log_id: dict[str, str | None] = {}
 # poll_interval do ping. Tambem em memoria, mesmo raciocinio do log acima.
 _last_traceroute_run: dict[str, float] = {}
 
+# Traceroute em andamento por unidade: roda fora do ciclo (ver _start_traceroute_if_due).
+_traceroute_tasks: dict[str, asyncio.Task[None]] = {}
+
 TRACEROUTE_MAX_HOPS = 15
 
 
@@ -110,7 +113,7 @@ def _is_traceroute_target(target: str, is_first: bool) -> bool:
 
 async def _collect_traceroute(router: RouterConfig, client: MikrotikClient, metrics: list[Metric]) -> None:
     """Roda /tool/traceroute por link, num intervalo BEM maior que o ping
-    (router.traceroute_interval_s) -- Fase 5 da proposta, "traceroute sob
+    (router.traceroute_interval_s, controlado em _start_traceroute_if_due) -- Fase 5 da proposta, "traceroute sob
     gatilho ou intervalo maior". MVP usa intervalo fixo (mais simples e
     robusto que decidir gatilho dinamico); intervalo tipico 15min evita
     sobrecarregar a CPU do roteador com hop-a-hop constante.
@@ -121,11 +124,6 @@ async def _collect_traceroute(router: RouterConfig, client: MikrotikClient, metr
     _metric_suffix do ping), porque agora pode haver mais de um traceroute
     por link.
     """
-    last_run = _last_traceroute_run.get(router.unit, 0.0)
-    if time.monotonic() - last_run < router.traceroute_interval_s:
-        return
-    _last_traceroute_run[router.unit] = time.monotonic()
-
     for link in router.links:
         for i, target in enumerate(link.targets):
             if not _is_traceroute_target(target, is_first=(i == 0)):
@@ -192,6 +190,34 @@ async def _collect_health(router: RouterConfig, health: RouterHealthClient, metr
         log.info("log_entries_collected", unit=router.unit, count=len(entries))
 
 
+async def _run_traceroute(router: RouterConfig, sink: ZabbixSink) -> None:
+    client = MikrotikClient(router)  # sessao propria: o ciclo de ping segue usando a dele
+    metrics: list[Metric] = []
+    try:
+        with client.sessao():
+            await _collect_traceroute(router, client, metrics)
+        if metrics:
+            await asyncio.to_thread(sink.send, metrics)
+    except Exception as exc:
+        log.error("traceroute_failed", unit=router.unit, error=str(exc))
+
+
+def _start_traceroute_if_due(router: RouterConfig, sink: ZabbixSink) -> None:
+    """Dispara o traceroute em paralelo ao ciclo.
+
+    Num link morto cada traceroute leva ~90 s; dentro do ciclo, segurava ping,
+    saude e envio por ~4 min. Nunca ha dois ao mesmo tempo na mesma RB.
+    """
+    running = _traceroute_tasks.get(router.unit)
+    if running is not None and not running.done():
+        return
+    last_run = _last_traceroute_run.get(router.unit)
+    if last_run is not None and time.monotonic() - last_run < router.traceroute_interval_s:
+        return
+    _last_traceroute_run[router.unit] = time.monotonic()
+    _traceroute_tasks[router.unit] = asyncio.create_task(_run_traceroute(router, sink))
+
+
 async def _run_router(router: RouterConfig, args: argparse.Namespace) -> None:
     sink = ZabbixSink(args.zabbix_server, args.zabbix_port, router.zabbix_host)
     client = MikrotikClient(router)
@@ -202,7 +228,6 @@ async def _run_router(router: RouterConfig, args: argparse.Namespace) -> None:
     # um login/logout no log da RB) -- ver mikrotik/sessao.py
     with client.sessao(), health.sessao():
         any_link_ok = await _collect_links(router, client, metrics)
-        await _collect_traceroute(router, client, metrics)
         await _collect_health(router, health, metrics)
 
     # Heartbeat sempre enviado, mesmo se tudo mais falhar -- distingue
@@ -216,6 +241,8 @@ async def _run_router(router: RouterConfig, args: argparse.Namespace) -> None:
         await asyncio.to_thread(sink.send, metrics)
     except Exception as exc:
         log.error("sink_send_failed", unit=router.unit, error=str(exc))
+
+    _start_traceroute_if_due(router, sink)
 
 
 async def run(args: argparse.Namespace) -> None:
