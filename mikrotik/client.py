@@ -223,6 +223,7 @@ class MikrotikClient(ConexaoDoCiclo):
         A API do RouterOS nao devolve um sumario pronto (isso so o REST v7
         faz) -- agrega-se aqui a partir das sentencas de reply individuais.
         """
+        count = link.ping_count or self._ping_count
         try:
             api = self._abrir()
         except (LibRouterosError, OSError) as exc:
@@ -249,7 +250,7 @@ class MikrotikClient(ConexaoDoCiclo):
                 api(
                     "/ping",
                     address=target,
-                    count=str(self._ping_count),
+                    count=str(count),
                     **self._args_rota(link),
                 )
             )
@@ -266,7 +267,7 @@ class MikrotikClient(ConexaoDoCiclo):
                 unit=self._router.unit,
                 link_name=link.name,
                 target=target,
-                sent=self._ping_count,
+                sent=count,
                 received=0,
                 packet_loss_pct=100.0,
                 avg_rtt_ms=None,
@@ -290,7 +291,7 @@ class MikrotikClient(ConexaoDoCiclo):
                 rtts.append(rtt)
 
         received = len(rtts)
-        sent = self._ping_count
+        sent = count
         loss_pct = round((sent - received) / sent * 100, 1) if sent else 100.0
         avg_rtt = round(sum(rtts) / len(rtts), 1) if rtts else None
 

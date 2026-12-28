@@ -125,6 +125,8 @@ async def _collect_traceroute(router: RouterConfig, client: MikrotikClient, metr
     por link.
     """
     for link in router.links:
+        if not link.traceroute:
+            continue
         for i, target in enumerate(link.targets):
             if not _is_traceroute_target(target, is_first=(i == 0)):
                 continue
@@ -176,6 +178,19 @@ async def _collect_health(router: RouterConfig, health: RouterHealthClient, metr
             "vpn_tunnels_collected", unit=router.unit, count=len(tunnels),
             down=[t.name for t in tunnels if not t.up],
         )
+
+    if router.gsurf is not None:
+        gsurf = await asyncio.to_thread(health.get_gsurf, router.gsurf)
+        if gsurf is not None:
+            metrics += [
+                ("mikrotik.gsurf.em_uso", gsurf.em_uso),
+                ("mikrotik.gsurf.conexoes[a]", gsurf.conexoes_a),
+                ("mikrotik.gsurf.conexoes[b]", gsurf.conexoes_b),
+                ("mikrotik.gsurf.ipsec[a]", int(gsurf.ipsec_a)),
+                ("mikrotik.gsurf.ipsec[b]", int(gsurf.ipsec_b)),
+            ]
+            log.info("gsurf_collected", unit=router.unit, em_uso=gsurf.em_uso,
+                     ipsec_a=gsurf.ipsec_a, ipsec_b=gsurf.ipsec_b)
 
     since_id = _last_log_id.get(router.unit)
     entries, new_since_id = await asyncio.to_thread(health.get_new_logs, since_id)

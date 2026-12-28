@@ -88,6 +88,9 @@ real acessível.
 | `mikrotik.system.uptime_seconds` | int | Uptime, convertido do formato RouterOS |
 | `mikrotik.interface.rx_bps[<iface>]` / `tx_bps[<iface>]` | int | Tráfego instantâneo por porta (bps), só para interfaces em `monitored_interfaces` |
 | `mikrotik.vpn.tunnel_up[<tunel>]` | 0/1 | Status do túnel (descoberto automaticamente, ignora túneis desabilitados de propósito) |
+| `mikrotik.gsurf.em_uso` | 0-3 | Contingência do TEF: 1 = NAT do túnel A ligada, 2 = B, 0 = nenhuma, 3 = as duas (só com o bloco `gsurf` no `routers.yaml`) |
+| `mikrotik.gsurf.conexoes[a\|b]` | contador | Pacotes da regra de NAT = conexões novas de PDV por aquele túnel (zera no reinício da RB) |
+| `mikrotik.gsurf.ipsec[a\|b]` | 0/1 | Fase 2 do IPsec estabelecida |
 | `mikrotik.log.entry` | texto | Última linha de log nova — ver limitação abaixo |
 | `mikrotik.traceroute.hop_address[<link>,<hop>]` | texto | Endereço do hop N (posição no caminho, não IP fixo) |
 | `mikrotik.traceroute.hop_rtt_ms[<link>,<hop>]` | float | RTT médio do hop N — ausente se o hop não respondeu |

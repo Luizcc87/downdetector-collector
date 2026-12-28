@@ -6,7 +6,7 @@ dominio e outro (roteador -> N links, nao 1 servico -> 1 URL).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import yaml
@@ -32,6 +32,16 @@ GATEWAY_SENTINEL = "__gateway__"
 
 
 @dataclass(frozen=True)
+class GsurfConfig:
+    """Contingencia do TEF: dois tuneis IPsec e a NAT ligada decide por qual os PDVs saem.
+    Os textos identificam as linhas pelo `comment`, que e o que o script gsurf-failover usa."""
+    nat_a: str
+    nat_b: str
+    tunel_a: str
+    tunel_b: str
+
+
+@dataclass(frozen=True)
 class LinkConfig:
     name: str  # ex.: "brphonia", "globoinfo", "starlink"
     routing_table: str  # nome da tabela/mark no Mikrotik, ex.: "to_brphonia"
@@ -43,6 +53,8 @@ class LinkConfig:
     # Vazio = comportamento antigo (`routing-table=<routing_table>`), que segue
     # valido na v6.
     ping_args: tuple[tuple[str, str], ...] = ()
+    ping_count: int | None = None  # None = padrao do coletor (5); menos pings = ciclo mais curto (tuneis, sondas secundarias)
+    traceroute: bool = True  # False: dentro de tunel IPsec o caminho nao diz nada
 
 
 @dataclass(frozen=True)
@@ -66,6 +78,7 @@ class RouterConfig:
     # a CPU de um RB750Gr3 (ver secao 4.4 da proposta). Roda contra o primeiro
     # target de cada link (normalmente a ancora publica 1.1.1.1).
     traceroute_interval_s: int = 900
+    gsurf: GsurfConfig | None = None
 
     def routing_param(self) -> str:
         return PING_ROUTING_PARAM
@@ -115,6 +128,8 @@ def _load_links(raw_links: list, unit: str) -> list[LinkConfig]:
                 routing_table=item["routing_table"],
                 targets=list(item["targets"]),
                 ping_args=_load_ping_args(item.get("ping_args"), unit, name),
+                ping_count=_load_ping_count(item.get("ping_count"), unit, name),
+                traceroute=bool(item.get("traceroute", True)),
             )
         )
     return links
@@ -134,6 +149,23 @@ def _load_ping_args(raw, unit: str, link: str) -> tuple[tuple[str, str], ...]:
             f"router {unit!r} link {link!r}: ping_args aceita so {_PING_ARGS_PERMITIDOS}; got {invalidos}"
         )
     return tuple(sorted((str(k), str(v)) for k, v in raw.items()))
+
+
+def _load_ping_count(raw, unit: str, link: str) -> int | None:
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= 10:
+        raise ValueError(f"router {unit!r} link {link!r}: 'ping_count' deve ser inteiro de 1 a 10; got {raw!r}")
+    return raw
+
+
+def _load_gsurf(raw, unit: str) -> GsurfConfig | None:
+    if raw in (None, {}):
+        return None
+    campos = {f.name for f in fields(GsurfConfig)}
+    if not isinstance(raw, dict) or set(raw) != campos or not all(raw.values()):
+        raise ValueError(f"router {unit!r}: 'gsurf' exige os campos {sorted(campos)}")
+    return GsurfConfig(**{k: str(v) for k, v in raw.items()})
 
 
 def load_routers_from_path(path: Path) -> list[RouterConfig]:
@@ -171,6 +203,7 @@ def load_routers_from_path(path: Path) -> list[RouterConfig]:
                 links=links,
                 monitored_interfaces=list(merged.get("monitored_interfaces", []) or []),
                 traceroute_interval_s=int(merged.get("traceroute_interval_s", 900)),
+                gsurf=_load_gsurf(merged.get("gsurf"), unit),
             )
         )
     return result

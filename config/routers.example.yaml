@@ -51,6 +51,15 @@ routers:
       - ether2-BRPhonia
       - ether4-Servidores
       - ether5-LAN
+    # Contingencia do TEF por dois tuneis IPsec (opcional). Textos = `comment` das linhas na RB;
+    # nos tuneis basta o comeco. O ping de ponta a ponta vai em `links`, com src-address do tunel:
+    #   - {name: gsurf-a, routing_table: main, ping_args: {src-address: 10.255.42.1},
+    #      ping_count: 3, traceroute: false, targets: ["172.27.220.76"]}
+    # gsurf:
+    #   nat_a: "CCZ - GSurf NAT A (Brphonia)"
+    #   nat_b: "CCZ - GSurf NAT B (GloboInfo)"
+    #   tunel_a: "CCZ - GSurf tunel A"
+    #   tunel_b: "CCZ - GSurf tunel B"
     links:
       - name: globoinfo
         routing_table: to_globoinfo  # confirmado via /ip route real em 2026-09-04 -- NAO "to_globo"

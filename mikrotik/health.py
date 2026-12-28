@@ -19,7 +19,7 @@ from librouteros import connect
 from librouteros.exceptions import LibRouterosError
 
 from mikrotik.sessao import ConexaoDoCiclo
-from mikrotik.config import RouterConfig
+from mikrotik.config import GsurfConfig, RouterConfig
 
 log = structlog.get_logger(__name__)
 
@@ -60,6 +60,15 @@ class VpnTunnel:
     name: str
     type: str
     up: bool
+
+
+@dataclass(frozen=True)
+class GsurfState:
+    em_uso: int  # 1 = NAT A ligada, 2 = NAT B, 0 = nenhuma, 3 = as duas
+    conexoes_a: int  # contador da regra de NAT: so o 1o pacote de cada conexao passa por ela
+    conexoes_b: int
+    ipsec_a: bool  # fase 2 estabelecida
+    ipsec_b: bool
 
 
 @dataclass(frozen=True)
@@ -179,6 +188,41 @@ class RouterHealthClient(ConexaoDoCiclo):
             name = r.get("name", "")
             tunnels.append(VpnTunnel(name=name.strip("<>"), type=r["type"], up=bool(r.get("running"))))
         return tunnels
+
+    def get_gsurf(self, cfg: GsurfConfig) -> GsurfState | None:
+        """Estado da contingencia do TEF. None (nada enviado) se faltar alguma linha: melhor
+        ficar sem dado do que dizer que um tunel caiu porque o comentario mudou na RB."""
+        try:
+            api = self._abrir()
+        except (LibRouterosError, OSError) as exc:
+            log.warning("mikrotik_health_connect_failed", unit=self._router.unit, error=str(exc))
+            return None
+        try:
+            nats = {str(r.get("comment", "")): r for r in api("/ip/firewall/nat/print")}
+            politicas = list(api("/ip/ipsec/policy/print"))
+        except LibRouterosError as exc:
+            self._descartar_se_perdida(exc)
+            log.warning("mikrotik_gsurf_failed", unit=self._router.unit, error=str(exc))
+            return None
+        finally:
+            self._liberar(api)
+
+        nat_a, nat_b = nats.get(cfg.nat_a), nats.get(cfg.nat_b)
+        pol_a, pol_b = ([p for p in politicas if str(p.get("comment", "")).startswith(t)]
+                        for t in (cfg.tunel_a, cfg.tunel_b))
+        if nat_a is None or nat_b is None or not pol_a or not pol_b:
+            log.warning("mikrotik_gsurf_incompleto", unit=self._router.unit,
+                        nat_a=nat_a is not None, nat_b=nat_b is not None, tunel_a=len(pol_a), tunel_b=len(pol_b))
+            return None
+
+        def no_ar(linhas: list[dict]) -> bool:
+            return any(p.get("ph2-state") == "established" and not p.get("disabled") for p in linhas)
+
+        return GsurfState(
+            em_uso=(0 if nat_a.get("disabled") else 1) + (0 if nat_b.get("disabled") else 2),
+            conexoes_a=int(nat_a.get("packets", 0)), conexoes_b=int(nat_b.get("packets", 0)),
+            ipsec_a=no_ar(pol_a), ipsec_b=no_ar(pol_b),
+        )
 
     def get_new_logs(self, since_id: str | None, limit: int = 50) -> tuple[list[LogEntry], str | None]:
         """Retorna entradas novas desde `since_id` (exclusive) + o novo
